@@ -48,6 +48,7 @@ This allows you to use TypeScript for dynamic logic or JSON for static configura
 | `destDir` | string | Destination directory for publishing type docs (if typeDocs enabled) | `""` |
 | `notDeleteTests` | boolean | Do not delete ./src/test if exists | `false` |
 | `syncVersion` | boolean | Synchronize version between package.json and src/version.ts | `true` |
+| `dryRun` | boolean | Skip deploy to `branch`, versioned branch, npm publish and gh-pages. Auto-enabled for `pull_request` / `pull_request_target` events | `false` |
 
 ### Configuration File Example
 
@@ -70,6 +71,7 @@ export const publishBranch = "gh-pages";
 export const destDir = "";
 export const notDeleteTests = false;
 export const syncVersion = true;
+export const dryRun = false;
 ```
 
 ### Outputs
@@ -110,6 +112,29 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # required to npm publish
 
 ```
+
+### Pull request check
+
+Add a `pull_request` trigger to validate every PR before merge:
+
+```yaml
+name: PR Check
+
+on:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: wxn0brP/rusalka@master
+```
+
+On `pull_request` and `pull_request_target`, Rusalka automatically switches to
+dry run mode: it still builds the project to validate it, but does not push to
+the deploy branch, publish to npm or publish to gh-pages.
 
 ## License
 

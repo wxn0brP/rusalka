@@ -20,6 +20,7 @@ interface Config {
 	destDir: string;
 	notDeleteTests: boolean;
 	syncVersion: boolean;
+	dryRun: boolean;
 }
 
 try {
@@ -45,6 +46,7 @@ try {
 		destDir: "",
 		notDeleteTests: false,
 		syncVersion: true,
+		dryRun: false,
 	};
 
 	const workflowName = github.context.workflow
@@ -79,6 +81,15 @@ try {
 
 	core.info(`Config: ${JSON.stringify(config, null, 2)}`);
 	core.endGroup();
+
+	// --- DRY RUN DETECTION ---
+	const isPREvent =
+		github.context.eventName === "pull_request" ||
+		github.context.eventName === "pull_request_target";
+	const dryRun = config.dryRun || isPREvent;
+	if (dryRun) {
+		core.info("Dry run mode: deploy, npm publish and gh-pages are skipped");
+	}
 
 	// --- SETUP ---
 	core.info("Setting up git");
@@ -207,49 +218,53 @@ try {
 	}
 
 	// --- DEPLOY TO BRANCH ---
-	core.startGroup("💜 Deploy to branch");
-	core.info(`Checking out orphan branch: ${config.branch}`);
-	await exec.exec("git", [
-		"checkout",
-		"--orphan",
-		config.branch,
-	]);
-	await exec.exec("git", [
-		"reset",
-		"-q",
-		"HEAD",
-		"--",
-	]);
+	if (dryRun) {
+		core.info(`Skipping deploy to branch: ${config.branch} (dry run)`);
+	} else {
+		core.startGroup("💜 Deploy to branch");
+		core.info(`Checking out orphan branch: ${config.branch}`);
+		await exec.exec("git", [
+			"checkout",
+			"--orphan",
+			config.branch,
+		]);
+		await exec.exec("git", [
+			"reset",
+			"-q",
+			"HEAD",
+			"--",
+		]);
 
-	for (const file of config.files) {
-		if (fs.existsSync(file)) {
-			await exec.exec("git", [
-				"add",
-				"-f",
-				file,
-			]);
-		} else {
-			core.warning(`File does not exist: ${file}`);
+		for (const file of config.files) {
+			if (fs.existsSync(file)) {
+				await exec.exec("git", [
+					"add",
+					"-f",
+					file,
+				]);
+			} else {
+				core.warning(`File does not exist: ${file}`);
+			}
 		}
-	}
 
-	await exec.exec("git", [
-		"commit",
-		"-m",
-		`Deploy to ${config.branch}`,
-	]);
-	await exec.exec("git", [
-		"push",
-		"origin",
-		config.branch,
-		"--force",
-	]);
-	core.endGroup();
+		await exec.exec("git", [
+			"commit",
+			"-m",
+			`Deploy to ${config.branch}`,
+		]);
+		await exec.exec("git", [
+			"push",
+			"origin",
+			config.branch,
+			"--force",
+		]);
+		core.endGroup();
+	}
 
 	// --- VERSIONED BRANCH ---
 	const ref = github.context.ref; // eg refs/tags/v1.0.0
 	core.info(`Current ref: ${ref}`);
-	if (config.createVersionedBranch && ref.startsWith("refs/tags/")) {
+	if (config.createVersionedBranch && ref.startsWith("refs/tags/") && !dryRun) {
 		core.startGroup("💜 Create versioned branch");
 		const tagName = ref.replace("refs/tags/", "");
 		const versionedBranch = `${config.branch}-${tagName}`;
@@ -266,10 +281,12 @@ try {
 			"--force",
 		]);
 		core.endGroup();
+	} else if (config.createVersionedBranch && ref.startsWith("refs/tags/")) {
+		core.info("Skipping versioned branch (dry run)");
 	}
 
 	// --- PUBLISH TO NPM (OIDC) ---
-	if (config.publishToNpm && ref.startsWith("refs/tags/")) {
+	if (config.publishToNpm && ref.startsWith("refs/tags/") && !dryRun) {
 		core.startGroup("💜 Publish to npm");
 		core.info("Publishing to npm...");
 		process.env.NPM_CONFIG_PROVENANCE = "true";
@@ -290,7 +307,7 @@ try {
 	const typedocs =
 		config.typeDocs === 2 || (config.typeDocs === 1 && config.publishToNpm);
 
-	if (typedocs) {
+	if (typedocs && !dryRun) {
 		core.startGroup("💜 Typedocs");
 		core.info("Generating typedocs");
 		await exec.exec("bunx", [
@@ -307,6 +324,8 @@ try {
 		]);
 
 		core.endGroup();
+	} else if (typedocs) {
+		core.info("Skipping typedocs (dry run)");
 	}
 } catch (error: unknown) {
 	if (error instanceof Error) core.setFailed(error.message);
